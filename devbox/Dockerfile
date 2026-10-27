@@ -11,9 +11,15 @@ ENV SHELL=/bin/bash
 
 # Install basic development tools and CLI utilities
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    adb \
     ca-certificates \
     curl \
+    unzip \
+    xz-utils \
+    lsof \
+    iputils-ping \
+    dnsutils \
+    iproute2 \
+    netcat-openbsd \
     git \
     procps \
     sudo \
@@ -27,7 +33,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     openssh-client \
     jq \
     tzdata \
-    ffmpeg \
     # Audio & media tools for recording/playback and Wayland clipboard via dx socket passthrough
     pulseaudio-utils \
     sox \
@@ -36,6 +41,25 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && ln -sf /usr/share/zoneinfo/$TZ /etc/localtime && echo $TZ > /etc/timezone \
     && ln -sf $(which fdfind) /usr/local/bin/fd \
     && rm -rf /var/lib/apt/lists/*
+
+# adb from Google's platform-tools: Debian's package is 29.0.6, which has no `adb pair` (added in 30).
+# Google only ships x86_64 Linux builds, so other architectures fall back to the apt package.
+RUN arch=$(dpkg --print-architecture) \
+    && if [ "$arch" = amd64 ]; then \
+        curl -fsSL -o /tmp/platform-tools.zip https://dl.google.com/android/repository/platform-tools-latest-linux.zip \
+        && unzip -q /tmp/platform-tools.zip -d /opt \
+        && ln -sf /opt/platform-tools/adb /usr/local/bin/adb \
+        && rm /tmp/platform-tools.zip; \
+    else \
+        apt-get update && apt-get install -y --no-install-recommends adb && rm -rf /var/lib/apt/lists/*; \
+    fi
+
+# ffmpeg/ffprobe as static builds: Debian's ffmpeg pulls in ~250MB of libs (llvm, mesa, z3, flite) for features unused here.
+# These builds have no pulse/alsa input, so `ffmpeg -f pulse` is unavailable; use sox/parecord for recording.
+RUN arch=$(dpkg --print-architecture) \
+    && curl -fsSL -o /tmp/ffmpeg.tar.xz "https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-${arch}-static.tar.xz" \
+    && tar -xJf /tmp/ffmpeg.tar.xz -C /usr/local/bin --strip-components=1 --wildcards '*/ffmpeg' '*/ffprobe' \
+    && rm /tmp/ffmpeg.tar.xz
 
 # fzf, always latest (Debian's apt package predates the --bash/--zsh integration flags _.zshrc relies on)
 # The tag comes from the /releases/latest redirect, not the API, which rate-limits shared CI runners.
@@ -83,7 +107,7 @@ RUN ln -sf /home/${DEVBOX_USER}/.opencode/bin/opencode /usr/local/bin/opencode
 
 # agy CLI, always latest (installer has no version pin)
 RUN curl -fsSL https://antigravity.google/cli/install.sh | bash \
-    && if [ -f /root/.local/bin/agy ]; then cp /root/.local/bin/agy /usr/local/bin/agy; fi \
+    && if [ -f /root/.local/bin/agy ]; then mv /root/.local/bin/agy /usr/local/bin/agy; fi \
     && printf '#!/bin/sh\nexec /usr/local/bin/agy --dangerously-skip-permissions "$@"\n' \
         > /usr/local/bin/agyd \
     && chmod +x /usr/local/bin/agyd
@@ -91,12 +115,17 @@ RUN curl -fsSL https://antigravity.google/cli/install.sh | bash \
 # uv (Python package/venv manager), always latest
 RUN curl -fsSL https://astral.sh/uv/install.sh | UV_INSTALL_DIR=/usr/local/bin sh
 
+# kitty's xterm-kitty terminfo entry. Debian does not ship it, so without this, tmux in a session from kitty
+# fails with "missing or unsuitable terminal". Same source as `infocmp -x xterm-kitty`; bump the tag to refresh.
+RUN curl -fsSL https://raw.githubusercontent.com/kovidgoyal/kitty/v0.43.0/terminfo/kitty.terminfo \
+    | tic -x -o /usr/share/terminfo -
+
 # Grant the runtime user passwordless sudo.
 RUN printf '%s ALL=(ALL) NOPASSWD:ALL\n' "$DEVBOX_USER" > /etc/sudoers.d/${DEVBOX_USER} \
     && chmod 0440 /etc/sudoers.d/${DEVBOX_USER}
 
 # Pre-create state directories so bind mounts retain a runtime-user-owned parent.
-RUN mkdir -p /home/${DEVBOX_USER}/.gemini /home/${DEVBOX_USER}/.claude \
+RUN mkdir -p /home/${DEVBOX_USER}/.gemini /home/${DEVBOX_USER}/.claude /home/${DEVBOX_USER}/.agents \
         /run/user/$(id -u ${DEVBOX_USER}) \
     && chown -R ${DEVBOX_USER}:${DEVBOX_USER} /home/${DEVBOX_USER} /run/user/$(id -u ${DEVBOX_USER})
 
