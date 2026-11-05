@@ -61,6 +61,27 @@ RUN arch=$(dpkg --print-architecture) \
     && tar -xJf /tmp/ffmpeg.tar.xz -C /usr/local/bin --strip-components=1 --wildcards '*/ffmpeg' '*/ffprobe' \
     && rm /tmp/ffmpeg.tar.xz
 
+# Official 7-Zip: unlike Debian's package it reads RAR. 7zzs is the statically linked build. Pinned release; the sha256
+# values are the digests GitHub shows for the assets on https://github.com/ip7z/7zip/releases (7-zip.org publishes none).
+ARG SEVENZIP_TAG=26.05
+ARG SEVENZIP_SHA256_AMD64=22cf82fcc6eb7474f1d5bb4f02c0f8ebd573a718089d6833dc30f8350a3b232e
+ARG SEVENZIP_SHA256_ARM64=0b71f6cfc34669b3bf69f2347efd3429f77020665003a13b9cdc53b784270421
+RUN arch=$(dpkg --print-architecture) \
+    && case "$arch" in \
+        amd64) asset=linux-x64; sha=$SEVENZIP_SHA256_AMD64 ;; \
+        arm64) asset=linux-arm64; sha=$SEVENZIP_SHA256_ARM64 ;; \
+        *) asset= ;; \
+    esac \
+    && if [ -n "$asset" ]; then \
+        curl -fsSL -o /tmp/7z.tar.xz "https://github.com/ip7z/7zip/releases/download/${SEVENZIP_TAG}/7z$(echo "$SEVENZIP_TAG" | tr -d .)-$asset.tar.xz" \
+        && echo "$sha  /tmp/7z.tar.xz" | sha256sum -c - \
+        && tar -xJf /tmp/7z.tar.xz -C /tmp 7zzs \
+        && install -m 0755 /tmp/7zzs /usr/local/bin/7zz \
+        && rm -f /tmp/7z.tar.xz /tmp/7zzs; \
+    else \
+        echo "7-Zip: no official build for $arch, skipping"; \
+    fi
+
 # fzf, always latest (Debian's apt package predates the --bash/--zsh integration flags _.zshrc relies on)
 # The tag comes from the /releases/latest redirect, not the API, which rate-limits shared CI runners.
 RUN arch=$(dpkg --print-architecture) \
