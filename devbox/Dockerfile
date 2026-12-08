@@ -31,6 +31,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     tmux \
     python3 \
     openssh-client \
+    openssh-server \
     jq \
     tzdata \
     # Audio & media tools for recording/playback and Wayland clipboard via dx socket passthrough
@@ -42,17 +43,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && ln -sf $(which fdfind) /usr/local/bin/fd \
     && rm -rf /var/lib/apt/lists/*
 
-# adb from Google's platform-tools: Debian's package is 29.0.6, which has no `adb pair` (added in 30).
-# Google only ships x86_64 Linux builds, so other architectures fall back to the apt package.
-RUN arch=$(dpkg --print-architecture) \
-    && if [ "$arch" = amd64 ]; then \
-        curl -fsSL -o /tmp/platform-tools.zip https://dl.google.com/android/repository/platform-tools-latest-linux.zip \
-        && unzip -q /tmp/platform-tools.zip -d /opt \
-        && ln -sf /opt/platform-tools/adb /usr/local/bin/adb \
-        && rm /tmp/platform-tools.zip; \
-    else \
-        apt-get update && apt-get install -y --no-install-recommends adb && rm -rf /var/lib/apt/lists/*; \
-    fi
+# Bookworm's adb is too old for wireless pairing; backports provides native amd64 and arm64 builds.
+RUN echo "deb https://deb.debian.org/debian bookworm-backports main" > /etc/apt/sources.list.d/adb-backports.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends -t bookworm-backports adb \
+    && adb help | grep -q 'pair HOST' \
+    && rm /etc/apt/sources.list.d/adb-backports.list \
+    && rm -rf /var/lib/apt/lists/*
 
 # ffmpeg/ffprobe as static builds: Debian's ffmpeg pulls in ~250MB of libs (llvm, mesa, z3, flite) for features unused here.
 # These builds have no pulse/alsa input, so `ffmpeg -f pulse` is unavailable; use sox/parecord for recording.
@@ -147,8 +144,10 @@ RUN printf '%s ALL=(ALL) NOPASSWD:ALL\n' "$DEVBOX_USER" > /etc/sudoers.d/${DEVBO
 
 # Pre-create state directories so bind mounts retain a runtime-user-owned parent.
 RUN mkdir -p /home/${DEVBOX_USER}/.gemini /home/${DEVBOX_USER}/.claude /home/${DEVBOX_USER}/.agents \
-        /run/user/$(id -u ${DEVBOX_USER}) \
+        /home/${DEVBOX_USER}/.ssh /run/user/$(id -u ${DEVBOX_USER}) \
+    && chmod 700 /home/${DEVBOX_USER}/.ssh \
     && chown -R ${DEVBOX_USER}:${DEVBOX_USER} /home/${DEVBOX_USER} /run/user/$(id -u ${DEVBOX_USER})
 
+COPY --chmod=755 sshd-start /usr/local/bin/devbox-sshd
 WORKDIR /home/${DEVBOX_USER}
-CMD ["sleep", "infinity"]
+CMD ["/usr/local/bin/devbox-sshd"]

@@ -1,0 +1,22 @@
+#!/bin/sh
+set -eu
+
+user=${1:-${DEVBOX_USER:-node}}
+if [ "$(id -u)" -ne 0 ]; then
+    exec sudo -n -- "$0" "$user"
+fi
+
+state=/var/lib/devbox-ssh
+key=$state/ssh_host_ed25519_key
+[ -s "/home/$user/.ssh/authorized_keys" ] || { echo 'Missing SSH authorized keys' >&2; exit 1; }
+mkdir -p /run/sshd "$state"
+if [ ! -f "$key" ]; then
+    ssh-keygen -q -t ed25519 -N '' -f "$key"
+fi
+chmod 600 "$key"
+exec /usr/sbin/sshd -D -e \
+    -h "$key" \
+    -o PasswordAuthentication=no \
+    -o KbdInteractiveAuthentication=no \
+    -o PermitRootLogin=no \
+    -o "AllowUsers=$user"
